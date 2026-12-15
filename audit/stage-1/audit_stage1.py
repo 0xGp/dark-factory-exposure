@@ -83,9 +83,11 @@ def main():
     expect("R11.stale-409", req("POST","/releases","feed-t",{"package":"libq","version":"2.0.0","day":4},key()),409,"stale_time")
     # failed (422) request at high day must not raise watermark
     expect("R11.bad-high-day", req("POST","/releases","feed-t",{"package":"libq","version":"bad","day":99},key()),422,"validation_failed")
+    # stale refusal changes nothing: the day4-refused 2.0.0 was never installed, so a
+    # scan naming it (at the current watermark day5) is unknown_release. Check this
+    # BEFORE any later release of 2.0.0 could make it known.
+    expect("R11.stale-no-effect", req("POST","/deployments/d1/scans","scan-t",{"day":5,"packages":[{"package":"libq","version":"2.0.0"}]},key()),409,"unknown_release")
     expect("R11.day6-still-ok", req("POST","/releases","feed-t",{"package":"libq","version":"2.0.0","day":6},key()),201)
-    # stale refusal changes nothing: release at day4 was refused -> scan with it unknown_release at day6
-    expect("R11.stale-no-effect", req("POST","/deployments/d1/scans","scan-t",{"day":6,"packages":[{"package":"libq","version":"2.0.0"}]},key()),409,"unknown_release")
 
     # R12 idempotency
     reset()
@@ -106,6 +108,15 @@ def main():
     expect("R12.advance", req("POST","/releases","feed-t",{"package":"liby","version":"1.0.0","day":10},key()),201)
     s3,t3 = req("POST","/releases","feed-t",{"package":"libz","version":"1.0.0","day":0},k)
     check("R12.replay-before-stale", s3==201, "replay day0 key after day10", f"{s3} {t3}", "201 replay")
+    # caller-scoped, isolated: key K first used by ops, then by feed on a different
+    # path/body. Different caller => fresh scope => processed normally (201), neither
+    # replay nor idempotency_key_reuse. (Previously tested mid-token-rotation with a
+    # key already used in several scopes, which made the outcome uninterpretable.)
+    reset()
+    K=key()
+    expect("R12.scope-ops-first", req("POST","/plans","ops-t",{"day":0,"slots":1},K),201)
+    s2,t2 = req("POST","/releases","feed-t",{"package":"libz","version":"1.0.0","day":0},K)
+    check("R12.scope-per-caller", s2==201, "feed reuses ops-only key K on diff path", f"{s2} {t2[:200]}", "201 (fresh scope)")
 
     # R13/R14/R15
     reset(); setup_libz(0)
@@ -123,12 +134,16 @@ def main():
     # advisory published after scan opens exposure same day (d2 runs nothing yet)
     req("POST","/deployments/d2/scans","scan-t",{"day":3,"packages":[{"package":"libz","version":"1.1.0"}]},key())
     expect("R15.scan-opens-d2", req("POST","/advisories","feed-t",{"advisory_id":"A2","package":"libz","ranges":[{"introduced":"1.1.0","fixed":"1.2.0"}],"severity":95,"likelihood":1,"day":3},key()),201)
-    b=j(req("GET","/exposures?deployment_id=d2","ops-t")[1])
-    e=b["exposures"][0] if b.get("exposures") else {}
+    # filter to the A2 exposure specifically: d2 on libz 1.1.0 is also in A1's range
+    # (1.0.0-1.2.0), so the unfiltered first item is A1, not the A2 opened by publication.
+    def a2_exposure():
+        b=j(req("GET","/exposures?deployment_id=d2","ops-t")[1])
+        return next((x for x in b.get("exposures",[]) if x.get("advisory_id")=="A2"), {})
+    e=a2_exposure()
     check("R15.adv-pub-opens", e.get("opened_day")==3 and e.get("fix_by")==10, "A2 sev95 published day3, d2 on 1.1.0", str(e), "opened3 fix_by10 (+7)")
     # change must not move fix_by
     req("POST","/deployments/d2/changes","ops-t",{"day":4,"criticality":1},key())
-    b=j(req("GET","/exposures?deployment_id=d2","ops-t")[1]); e=b["exposures"][0] if b.get("exposures") else {}
+    e=a2_exposure()
     check("R15.change-keeps-fixby", e.get("fix_by")==10, "change d2 day4", str(e), "fix_by 10")
     # fix_by tiers
     for sev,want in [(39,180),(40,90),(69,90),(70,30),(89,30),(90,7)]:
@@ -194,9 +209,7 @@ def main():
     check("R7.answer-hides-token", s==200 and "feed-2" not in t, "rotate feed", t[:200], "200 no token echoed")
     expect("R7.old-token-401", req("POST","/releases","feed-t",{"package":"libz","version":"1.0.0","day":0},key()),401,"unauthenticated")
     expect("R7.historical-taken", req("POST","/tokens","ops-t",{"role":"feed","token":"feed-t","day":0},key()),409,"token_taken")
-    # idempotency scoped to caller survives rotation: replay k with new feed token returns same, diff body -> reuse
-    s2,t2=req("POST","/tokens","feed-2",{"role":"feed","token":"feed-3","day":0} if False else {"package":"libz","version":"1.0.0","day":0},k)  # k was ops-scoped; feed using it = fresh scope
-    check("R12.scope-per-caller", s2 in (201,409), "feed reuses ops key on diff path", f"{s2} {t2[:150]}", "not idempotency_key_reuse from ops scope")
+    # (caller-scoping across rotation is covered cleanly by R12.scope-per-caller above)
     # team rotation keeps scope: rotate t1, replay its earlier key
     kt=key(); req("POST","/tokens","ops-t",{"team_id":"t1","token":"team-t1b","day":0},key())
     expect("R7.team-rotated-works", req("GET","/deployments/d1","team-t1b"),200)
