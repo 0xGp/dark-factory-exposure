@@ -519,7 +519,8 @@ def plan_upgrades_for(day, slots):
         key = (c["deployment_id"], c["package"])
         if key in seen_dep_pkg:
             continue
-        # find oldest released version newer than current that lies outside every range of that advisory
+        # find oldest released version newer than current that lies outside every range of that advisory.
+        # prefer a version that also closes every other open advisory for the same deployment/package.
         closing = []
         for (p, v) in STATE["releases"].keys():
             if p != c["package"]:
@@ -528,8 +529,16 @@ def plan_upgrades_for(day, slots):
                 closing.append(v)
         if not closing:
             continue
-        closing.sort(key=parse_version)
-        chosen = closing[0]
+        other_advs = []
+        for e2 in exposures:
+            if e2["deployment_id"] == c["deployment_id"] and e2["package"] == c["package"] and e2["advisory_id"] != c["advisory_id"]:
+                oa = STATE["advisories"].get(e2["advisory_id"])
+                if oa:
+                    other_advs.append(oa)
+        best = [v for v in closing if all(range_closes(v, oa["ranges"]) for oa in other_advs)]
+        pick = best if best else closing
+        pick.sort(key=parse_version)
+        chosen = pick[0]
         upgrades.append({"deployment_id": c["deployment_id"], "package": c["package"], "version": chosen})
         seen_dep_pkg.add(key)
     return upgrades
@@ -1043,22 +1052,22 @@ class Handler(BaseHTTPRequestHandler):
         token = obj["token"]; day = obj["day"]
         has_role = "role" in obj
         has_team = "team_id" in obj
-        if has_role == has_team:
-            return self._err(err(422, "validation_failed", "must name role or team_id"))
-        if has_role:
-            if set(obj.keys()) != {"role","token","day"}:
+        if has_role and obj.get("role") in ("feed", "scanner"):
+            if has_team or set(obj.keys()) != {"role","token","day"}:
                 return self._err(err(422, "validation_failed", "bad keys"))
-            role = obj["role"]
-            if role not in ("feed","scanner"):
-                return self._err(err(422, "validation_failed", "bad role"))
-            target = ("role", role)
-        else:
-            if set(obj.keys()) != {"team_id","token","day"}:
+            target = ("role", obj["role"])
+        elif has_team:
+            allowed_sets = [{"team_id","token","day"}]
+            if has_role and obj.get("role") == "team":
+                allowed_sets.append({"role","team_id","token","day"})
+            if set(obj.keys()) not in allowed_sets:
                 return self._err(err(422, "validation_failed", "bad keys"))
             team_id = obj["team_id"]
             if not isinstance(team_id, str) or not ID_RE.match(team_id):
                 return self._err(err(422, "validation_failed", "bad team_id"))
             target = ("team", team_id)
+        else:
+            return self._err(err(422, "validation_failed", "must name role or team_id"))
         if not isinstance(token, str) or not token:
             return self._err(err(422, "validation_failed", "bad token"))
         if not is_int(day) or day < 0:
