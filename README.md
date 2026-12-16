@@ -15,9 +15,10 @@
 | `room.json` | The full Band room session for the submitted run, downloaded from Band Desktop and not edited |
 | `stage-1/` | The stage 1 Exposure service, with its `Dockerfile` and `RUN.md` |
 | `audit/` | The Auditor seat's requirements list and its own checks |
+| `usage.json` | The `harness usage` report: 0 sessions, because no seat runs Claude Code or Codex |
 
-There is no `usage.json`. `harness usage` reads only Claude Code and Codex logs, and all
-four seats run OpenCode, so token usage per seat is reported in `FACTORY.md` instead.
+`usage.json` is empty on purpose. `harness usage` reads only Claude Code and Codex logs,
+and all four seats run OpenCode, so token usage per seat is reported in `FACTORY.md`.
 
 ## Where to look first
 

@@ -86,10 +86,23 @@ small coding task and on writing a file through its tools before giving it a sea
 5. **The machine slept and the run died.** The Mac went to sleep overnight. Band lost its
    connection, the Coordinator logged `Internal error: SSE read timed out`, and the band
    stopped after stage 1. Change: keep the machine awake (step 5 above).
+6. **A seat looked at the next stage's tests too early.** While reviewing stage 1, the
+   Reviewer ran the harness, which also runs the next stage's suite to check for
+   overshoot. That suite failed, as it should, and to understand why, the Reviewer opened
+   the stage 2 test files and simulator (about 22:15 to 22:17 UTC). That was before the
+   last stage 1 commit (`65757f3`, 22:19 UTC). The stage 1 fix in that commit came from
+   the Auditor's spec-based findings (R7, R17), not from stage 2 material, but the read is
+   in `room.json`. Change for the next run: the Reviewer's mandate should say that a
+   failing next-stage suite is expected, and that no seat opens a later stage's spec,
+   tests or simulator until the Coordinator starts that stage. The submitted mandates
+   are left as they were in the run.
 
 ## Cost and time (submitted run)
 
-OpenCode seats do not appear in `usage.json`, so usage is reported here. Tokens are from
+OpenCode seats do not appear in `usage.json`, so usage is reported here. The committed
+`usage.json` was made with `harness usage`, leaving out (`--exclude`) two Claude Code
+sessions that helped the human set up the workspace and write these documents; they were
+not seats and never posted in the room. With those left out it counts 0 sessions. Tokens are from
 OpenCode's local database (assistant messages in the run window). Spend was $0 on every
 call.
 
